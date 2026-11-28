@@ -208,9 +208,26 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 </div>
 <div class="toast" id="toast" role="status"></div>
 
+<!-- Firebase SDKs for cross-device sync -->
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+
 <script>
 (function(){
 "use strict";
+
+// =========================================================================
+// FIREBASE CONFIG — Replace with your project's details to enable cloud sync
+// =========================================================================
+var FIREBASE_CONFIG = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT.firebaseapp.com",
+  databaseURL: "https://YOUR_PROJECT-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "YOUR_PROJECT"
+};
+var SYNC_PATH = "leave_planner_v1_YOUR_SECRET_TOKEN";
+// =========================================================================
+
 var YEAR = 2027, CL_TOTAL = 12, WORK_CAP = 20;
 var HOLIDAYS = [
   ["2027-01-01",["New Year’s Day"]],
@@ -522,7 +539,7 @@ function toast(msg){
   clearTimeout(toastTimer); toastTimer=setTimeout(function(){ t.classList.remove("show"); },3200);
 }
 
-// ---------- persistence ----------
+// ---------- persistence & cloud sync ----------
 function setSave(msg){ document.getElementById("save").textContent=msg; }
 function commit(){
   render();
@@ -534,10 +551,10 @@ function flush(){
   if(saving || !pendingSave || !dbRef) return;
   saving=true; pendingSave=false; setSave("Saving…");
   dbRef.set(JSON.parse(JSON.stringify(state))).then(function(){
-    saving=false; setSave("Saved to your account");
+    saving=false; setSave("Synced across devices");
     if(pendingSave) flush();
   }).catch(function(){
-    saving=false; setSave("Couldn’t save to your account. Kept in this browser.");
+    saving=false; setSave("Couldn’t sync to cloud. Kept in this browser.");
   });
 }
 
@@ -547,7 +564,33 @@ try{
 }catch(e){}
 render();
 
-setSave("Saved in this browser");
+if(typeof firebase !== "undefined" && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY"){
+  try{
+    firebase.initializeApp(FIREBASE_CONFIG);
+    dbRef = firebase.database().ref(SYNC_PATH);
+    setSave("Connecting to cloud…");
+    dbRef.on("value", function(snap){
+      if(saving || pendingSave) return;
+      if(snap.exists()){
+        state = sanitize(snap.val());
+        try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
+        render();
+        setSave("Synced across devices");
+      } else if(state.worked.length || state.casual.length || state.comp.length){
+        pendingSave = true;
+        flush();
+      } else {
+        setSave("Synced across devices");
+      }
+    }, function(){
+      setSave("Cloud offline. Saved in this browser.");
+    });
+  }catch(e){
+    setSave("Saved in this browser");
+  }
+} else {
+  setSave("Saved in this browser");
+}
 
 // ---------- tools ----------
 document.getElementById("printBtn").addEventListener("click",function(){ window.print(); });
