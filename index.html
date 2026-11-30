@@ -136,6 +136,20 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tools button:hover{border-color:var(--ink)}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(20px);background:var(--ink);color:var(--surface);padding:10px 16px;border-radius:10px;font-size:14px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:min(92vw,520px);z-index:30}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.hdr-right{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.syncbtn{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:7px 14px;font-weight:700;cursor:pointer}
+.syncbtn:hover{border-color:var(--ink)}
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:20px;width:min(92vw,500px);max-height:85vh;overflow:auto}
+dialog::backdrop{background:rgba(10,14,28,.45)}
+.dlg-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.dlg-head h2{font-size:22px}
+.xbtn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer}
+dialog p{font-size:14px;margin:0 0 12px}
+dialog textarea{width:100%;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);margin-bottom:10px;resize:vertical}
+dialog details{font-size:14px;margin-top:6px}
+dialog summary{cursor:pointer;font-weight:700}
+dialog ol{padding-left:20px;margin:8px 0 0}
+dialog li{margin-bottom:4px}
 .empty-row td{color:var(--muted);text-align:center;padding:22px}
 
 @media (max-width:1000px){
@@ -149,6 +163,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 @media (max-width:700px){
   header{grid-template-columns:1fr}
   .save{text-align:left}
+  .hdr-right{align-items:flex-start}
   .balances{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
@@ -160,9 +175,9 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   <header>
     <div>
       <h1>Leave planner 2027</h1>
-      <p>Tamil Nadu public holidays plus 12 casual leaves. Work a holiday to earn a comp-off, then spend it on any later date.</p>
+      <p>Tamil Nadu public holidays, every second Saturday and 12 casual leaves. Work a holiday to earn a comp-off, then spend it on any later date.</p>
     </div>
-    <div class="save" id="save" aria-live="polite">Saved in this browser</div>
+    <div class="hdr-right"><div class="save" id="save" aria-live="polite">Saved in this browser</div><button class="syncbtn" id="syncBtn" type="button">Cloud sync</button></div>
   </header>
 
   <div class="balances" id="balances"></div>
@@ -185,7 +200,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   <div class="lower">
     <section>
       <h2>Holidays</h2>
-      <p class="lead">22 dates (Independence Day and Milad-un-Nabi share 15 Aug). The bank closing day on 1 Apr is excluded. You can work up to 20.</p>
+      <p class="lead" id="holLead"></p>
       <div class="tbl"><table>
         <thead><tr><th>Date</th><th>Holiday</th><th>Status</th></tr></thead>
         <tbody id="holBody"></tbody>
@@ -206,31 +221,15 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     </section>
   </div>
 </div>
+<dialog id="syncDlg" aria-labelledby="syncTitle">
+  <div class="dlg-head"><h2 id="syncTitle">Cloud sync</h2><button type="button" id="syncClose" class="xbtn">Close</button></div>
+  <div id="syncBody"></div>
+</dialog>
 <div class="toast" id="toast" role="status"></div>
-
-<!-- Firebase SDKs for cross-device sync -->
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
 
 <script>
 (function(){
 "use strict";
-
-// =========================================================================
-// FIREBASE CONFIG — Replace with your project's details to enable cloud sync
-// =========================================================================
-var firebaseConfig = {
-  apiKey: "AIzaSyAL1Yw_ORhT-ia4I8EIt1b4w5YyoKi05us",
-  authDomain: "leaveplanner-6ec9a.firebaseapp.com",
-  databaseURL: "https://leaveplanner-6ec9a-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "leaveplanner-6ec9a",
-  storageBucket: "leaveplanner-6ec9a.firebasestorage.app",
-  messagingSenderId: "491907751545",
-  appId: "1:491907751545:web:7024b815bae3355aa4fea8"
-}
-var SYNC_PATH = "leave_planner_v1_YOUR_SECRET_TOKEN";
-// =========================================================================
-
 var YEAR = 2027, CL_TOTAL = 12, WORK_CAP = 20;
 var HOLIDAYS = [
   ["2027-01-01",["New Year’s Day"]],
@@ -256,6 +255,18 @@ var HOLIDAYS = [
   ["2027-10-28",["Deepavali"]],
   ["2027-12-25",["Christmas"]]
 ];
+var SECOND_SAT = "Second Saturday";
+(function(){
+  for(var m=0;m<12;m++){
+    var first=new Date(2027,m,1).getDay();
+    var day=1+((6-first+7)%7)+7;
+    var s="2027-"+(m<9?"0":"")+(m+1)+"-"+(day<10?"0":"")+day;
+    var found=null;
+    for(var i=0;i<HOLIDAYS.length;i++) if(HOLIDAYS[i][0]===s) found=HOLIDAYS[i];
+    if(found) found[1].push(SECOND_SAT); else HOLIDAYS.push([s,[SECOND_SAT]]);
+  }
+  HOLIDAYS.sort(function(a,b){ return a[0]<b[0]?-1:1; });
+})();
 var HMAP = {}; HOLIDAYS.forEach(function(h){ HMAP[h[0]] = h[1]; });
 var MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 var MSHORT = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -267,7 +278,7 @@ var state = blank();
 var selected = null;
 var dbRef = null, saving = false, pendingSave = false, cloud = false;
 
-function blank(){ return {v:1, worked:[], casual:[], comp:[]}; }
+function blank(){ return {v:1, worked:[], casual:[], comp:[], updatedAt:0}; }
 function pad(n){ return (n<10?"0":"")+n; }
 function iso(m,d){ return YEAR+"-"+pad(m+1)+"-"+pad(d); }
 function parts(s){ var p=s.split("-"); return {m:+p[1]-1, d:+p[2]}; }
@@ -302,6 +313,7 @@ function sanitize(d){
     if(s.worked.indexOf(c.credit)<0 || c.credit>=c.date) return false;
     usedCredits[c.credit]=1; usedDates[c.date]=1; return true;
   }).map(function(c){ return {date:c.date, credit:c.credit}; });
+  s.updatedAt = typeof d.updatedAt==="number" ? d.updatedAt : 0;
   return s;
 }
 
@@ -477,6 +489,8 @@ function renderPanel(){
 }
 
 function renderHolidays(){
+  var sats=HOLIDAYS.filter(function(h){ return h[1].indexOf(SECOND_SAT)>=0; }).length;
+  document.getElementById("holLead").textContent=HOLIDAYS.length+" dates, including "+sats+" second Saturdays. Independence Day and Milad-un-Nabi share 15 Aug, and Vijaya Dasami falls on the second Saturday of October. The bank closing day on 1 Apr is excluded. You can work up to "+WORK_CAP+".";
   var tb=document.getElementById("holBody"); tb.textContent="";
   var t=totals();
   HOLIDAYS.forEach(function(h){
@@ -542,22 +556,29 @@ function toast(msg){
   clearTimeout(toastTimer); toastTimer=setTimeout(function(){ t.classList.remove("show"); },3200);
 }
 
-// ---------- persistence & cloud sync ----------
+// ---------- persistence ----------
+var CFG_KEY = "leave-planner-firebase-config";
+var FB_VER = "10.12.2";
+var fb = {app:null, auth:null, db:null, user:null, ref:null, unsub:null, loading:null};
+var syncMsg = "";
+
 function setSave(msg){ document.getElementById("save").textContent=msg; }
+function saveLocal(){ try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){} }
+function hasData(s){ return s.worked.length||s.casual.length||s.comp.length; }
+
 function commit(){
-  render();
-  try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
-  if(dbRef){ pendingSave=true; flush(); }
-  else setSave("Saved in this browser");
+  state.updatedAt=Date.now();
+  render(); saveLocal();
+  if(fb.ref) push(); else setSave(getConfig() ? "Saved in this browser. Sign in to sync." : "Saved in this browser");
 }
-function flush(){
-  if(saving || !pendingSave || !dbRef) return;
-  saving=true; pendingSave=false; setSave("Saving…");
-  dbRef.set(JSON.parse(JSON.stringify(state))).then(function(){
-    saving=false; setSave("Synced across devices");
-    if(pendingSave) flush();
-  }).catch(function(){
-    saving=false; setSave("Couldn’t sync to cloud. Kept in this browser.");
+function push(){
+  if(!fb.ref) return;
+  setSave("Syncing…");
+  var payload=JSON.parse(JSON.stringify(state));
+  fb.ref.set(payload).then(function(){
+    setSave("Synced to Firebase");
+  }).catch(function(err){
+    setSave("Couldn’t sync ("+((err&&err.code)||"error")+"). Kept in this browser.");
   });
 }
 
@@ -566,34 +587,144 @@ try{
   if(raw) state=sanitize(JSON.parse(raw));
 }catch(e){}
 render();
+setSave("Saved in this browser");
 
-if(typeof firebase !== "undefined" && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY"){
-  try{
-    firebase.initializeApp(FIREBASE_CONFIG);
-    dbRef = firebase.database().ref(SYNC_PATH);
-    setSave("Connecting to cloud…");
-    dbRef.on("value", function(snap){
-      if(saving || pendingSave) return;
-      if(snap.exists()){
-        state = sanitize(snap.val());
-        try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
-        render();
-        setSave("Synced across devices");
-      } else if(state.worked.length || state.casual.length || state.comp.length){
-        pendingSave = true;
-        flush();
-      } else {
-        setSave("Synced across devices");
-      }
-    }, function(){
-      setSave("Cloud offline. Saved in this browser.");
-    });
-  }catch(e){
-    setSave("Saved in this browser");
-  }
-} else {
-  setSave("Saved in this browser");
+// ---------- Firebase ----------
+function getConfig(){
+  try{ var c=JSON.parse(localStorage.getItem(CFG_KEY)||"null"); return c&&c.apiKey&&c.projectId?c:null; }catch(e){ return null; }
 }
+function parseConfig(text){
+  var keys=["apiKey","authDomain","projectId","storageBucket","messagingSenderId","appId"], out={};
+  keys.forEach(function(k){
+    var m=new RegExp('["\']?'+k+'["\']?\\s*:\\s*["\']([^"\']+)["\']').exec(text);
+    if(m) out[k]=m[1].trim();
+  });
+  return (out.apiKey&&out.authDomain&&out.projectId&&out.appId) ? out : null;
+}
+function loadScript(src){
+  return new Promise(function(res,rej){
+    var s=document.createElement("script"); s.src=src; s.onload=res; s.onerror=function(){ rej(new Error("load")); };
+    document.head.appendChild(s);
+  });
+}
+function loadFirebase(){
+  if(fb.loading) return fb.loading;
+  var base="https://www.gstatic.com/firebasejs/"+FB_VER+"/";
+  fb.loading=loadScript(base+"firebase-app-compat.js")
+    .then(function(){ return Promise.all([loadScript(base+"firebase-auth-compat.js"), loadScript(base+"firebase-firestore-compat.js")]); });
+  return fb.loading;
+}
+function startFirebase(){
+  var cfg=getConfig(); if(!cfg) return Promise.resolve();
+  setSave("Connecting to Firebase…");
+  return loadFirebase().then(function(){
+    fb.app = firebase.apps.length ? firebase.app() : firebase.initializeApp(cfg);
+    fb.auth=firebase.auth(); fb.db=firebase.firestore();
+    fb.auth.getRedirectResult().catch(function(err){ syncMsg=authError(err); renderSync(); });
+    fb.auth.onAuthStateChanged(onUser);
+  }).catch(function(){
+    fb.loading=null;
+    setSave("Couldn’t load Firebase. Saved in this browser.");
+    syncMsg="Firebase couldn’t be loaded. Check your internet connection and reload the page.";
+    renderSync();
+  });
+}
+function onUser(user){
+  if(fb.unsub){ fb.unsub(); fb.unsub=null; }
+  fb.user=user; fb.ref=null;
+  if(!user){ setSave("Saved in this browser. Sign in to sync."); renderSync(); return; }
+  fb.ref=fb.db.collection("leavePlans").doc(user.uid).collection("years").doc("2027");
+  setSave("Syncing…");
+  fb.unsub=fb.ref.onSnapshot(function(snap){
+    if(snap.metadata.hasPendingWrites) return;
+    if(!snap.exists){
+      if(hasData(state)) push(); else setSave("Synced to Firebase");
+      return;
+    }
+    var remote=sanitize(snap.data());
+    if(remote.updatedAt > state.updatedAt){
+      state=remote; saveLocal(); render(); setSave("Synced to Firebase");
+    } else if(remote.updatedAt < state.updatedAt){
+      push();
+    } else setSave("Synced to Firebase");
+  }, function(err){
+    setSave("Couldn’t sync ("+((err&&err.code)||"error")+"). Kept in this browser.");
+    syncMsg = err && err.code==="permission-denied"
+      ? "Firestore refused access. Check that the security rules from the setup steps are published."
+      : "Sync stopped with an error. Reload the page to try again.";
+    renderSync();
+  });
+  renderSync();
+}
+function authError(err){
+  var c=(err&&err.code)||"";
+  if(c==="auth/unauthorized-domain") return "This site’s address isn’t allowed yet. In Firebase, go to Authentication → Settings → Authorized domains and add "+location.hostname+".";
+  if(c==="auth/operation-not-allowed") return "Google sign-in isn’t turned on. In Firebase, go to Authentication → Sign-in method and enable Google.";
+  if(c==="auth/popup-closed-by-user"||c==="auth/cancelled-popup-request") return "";
+  if(location.protocol==="file:") return "Sign-in doesn’t work when the file is opened from your computer. Open it from your GitHub Pages address instead.";
+  return "Sign-in failed"+(c?" ("+c+")":"")+".";
+}
+function signIn(){
+  syncMsg=""; renderSync();
+  var p=new firebase.auth.GoogleAuthProvider();
+  fb.auth.signInWithPopup(p).catch(function(err){
+    var c=err&&err.code;
+    if(c==="auth/popup-blocked"||c==="auth/operation-not-supported-in-this-environment"){
+      return fb.auth.signInWithRedirect(p);
+    }
+    syncMsg=authError(err); renderSync();
+  });
+}
+
+// ---------- sync dialog ----------
+var dlg=document.getElementById("syncDlg");
+function renderSync(){
+  var body=document.getElementById("syncBody"); body.textContent="";
+  var cfg=getConfig();
+  if(syncMsg) body.appendChild(el("p",{class:"note",text:syncMsg}));
+  if(!cfg){
+    body.appendChild(el("p",null,["Paste the config from your Firebase project to sync this plan across machines. You do this once on each browser. It’s kept in this browser only, not in the page file."]));
+    var ta=el("textarea",{id:"cfgIn",rows:"7",spellcheck:"false","aria-label":"Firebase config",placeholder:"const firebaseConfig = {\n  apiKey: \"…\",\n  authDomain: \"…\",\n  projectId: \"…\",\n  appId: \"…\"\n};"});
+    body.appendChild(ta);
+    body.appendChild(el("button",{class:"btn primary",type:"button",onclick:function(){
+      var c=parseConfig(ta.value);
+      if(!c){ syncMsg="That doesn’t look like a Firebase config. It needs apiKey, authDomain, projectId and appId."; renderSync(); return; }
+      try{ localStorage.setItem(CFG_KEY, JSON.stringify(c)); }catch(e){ syncMsg="This browser won’t let the page save settings."; renderSync(); return; }
+      syncMsg=""; renderSync(); startFirebase();
+    }},["Connect to Firebase"]));
+    body.appendChild(el("details",null,[
+      el("summary",{text:"Setup steps"}),
+      el("ol",null,[
+        el("li",{text:"In the Firebase console, create a project (the free Spark plan is enough)."}),
+        el("li",{text:"Add a web app, then copy its firebaseConfig."}),
+        el("li",{text:"Authentication → Sign-in method: enable Google."}),
+        el("li",{text:"Authentication → Settings → Authorized domains: add your GitHub Pages domain."}),
+        el("li",{text:"Firestore Database: create a database, then publish the security rules."})
+      ])
+    ]));
+    return;
+  }
+  if(!fb.auth){
+    body.appendChild(el("p",{text:"Connecting to Firebase…"}));
+  } else if(!fb.user){
+    body.appendChild(el("p",null,["Sign in with the same Google account on every machine to see the same plan."]));
+    body.appendChild(el("button",{class:"btn primary",type:"button",onclick:signIn},["Sign in with Google"]));
+  } else {
+    body.appendChild(el("p",null,["Signed in as ", el("strong",{text:fb.user.email||"your Google account"}), ". Changes sync automatically."]));
+    body.appendChild(el("button",{class:"btn",type:"button",onclick:function(){ fb.auth.signOut(); }},["Sign out", el("span",{class:"hint",text:"Your plan stays in this browser and in Firebase"})]));
+  }
+  body.appendChild(el("button",{class:"btn",type:"button",onclick:function(){
+    if(!confirm("Remove the Firebase setup from this browser? Your plan stays in this browser and in Firebase.")) return;
+    try{ localStorage.removeItem(CFG_KEY); }catch(e){}
+    location.reload();
+  }},["Remove Firebase setup", el("span",{class:"hint",text:"Stops syncing on this browser"})]));
+}
+document.getElementById("syncBtn").addEventListener("click",function(){
+  renderSync();
+  if(typeof dlg.showModal==="function") dlg.showModal(); else dlg.setAttribute("open","");
+});
+document.getElementById("syncClose").addEventListener("click",function(){ if(dlg.close) dlg.close(); else dlg.removeAttribute("open"); });
+startFirebase();
 
 // ---------- tools ----------
 document.getElementById("printBtn").addEventListener("click",function(){ window.print(); });
